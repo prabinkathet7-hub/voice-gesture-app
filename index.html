@@ -1,0 +1,625 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Gesture Photo Viewer</title>
+<style>
+  :root {
+    --ink: #0a0a0f;
+    --panel: #12121a;
+    --accent: #4fd1c5;
+    --accent-dim: #2a7d75;
+    --warn: #f0a05a;
+    --text: #e8e8ef;
+    --text-dim: #7a7a8c;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    height: 100%;
+    background: var(--ink);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+    overflow: hidden;
+    touch-action: none;
+  }
+  #stage {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    perspective: 1000px;
+    perspective-origin: 50% 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--ink);
+    overflow: hidden;
+  }
+  #ambient {
+    position: absolute;
+    inset: -25%;
+    background:
+      radial-gradient(circle at var(--gx, 50%) var(--gy, 30%), rgba(79,209,197,0.18), transparent 55%),
+      radial-gradient(circle at 20% 80%, rgba(122,89,128,0.12), transparent 50%);
+    filter: blur(50px);
+    pointer-events: none;
+    z-index: 0;
+    transition: opacity 0.4s ease;
+  }
+  #canvas-wrap {
+    width: 100%;
+    height: 100%;
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transform-style: preserve-3d;
+    z-index: 1;
+  }
+  #photo {
+    max-width: 85%;
+    max-height: 85%;
+    object-fit: contain;
+    border-radius: 6px;
+    will-change: transform, box-shadow;
+    transform-style: preserve-3d;
+    user-select: none;
+    -webkit-user-drag: none;
+    display: none;
+  }
+  #upload-prompt {
+    text-align: center;
+    padding: 32px;
+    border: 1.5px dashed rgba(122,122,140,0.4);
+    border-radius: 16px;
+    cursor: pointer;
+    transition: border-color 0.2s ease, transform 0.2s ease;
+    z-index: 1;
+  }
+  #upload-prompt:active { border-color: var(--accent); transform: scale(0.97); }
+  #upload-prompt .icon {
+    font-size: 40px;
+    margin-bottom: 12px;
+    opacity: 0.7;
+    animation: float 3s ease-in-out infinite;
+  }
+  @keyframes float {
+    0%, 100% { transform: translateY(0); }
+    50% { transform: translateY(-6px); }
+  }
+  #upload-prompt .label {
+    font-size: 15px;
+    color: var(--text);
+    font-weight: 600;
+    letter-spacing: 0.02em;
+  }
+  #upload-prompt .sub {
+    font-size: 12.5px;
+    color: var(--text-dim);
+    margin-top: 6px;
+  }
+  #file-input { display: none; }
+
+  #hud {
+    position: fixed;
+    top: 0; left: 0; right: 0;
+    padding: 18px 20px 10px;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    pointer-events: none;
+    z-index: 20;
+  }
+  #hud .eyebrow {
+    font-size: 10.5px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--accent);
+    font-weight: 700;
+  }
+  #hud .title {
+    font-size: 13px;
+    color: var(--text-dim);
+    margin-top: 2px;
+  }
+  #hud-right { display: flex; gap: 8px; pointer-events: all; }
+  #reset-btn, #mode-btn {
+    background: rgba(255,255,255,0.06);
+    border: 1px solid rgba(255,255,255,0.1);
+    color: var(--text);
+    font-size: 11.5px;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    padding: 8px 14px;
+    border-radius: 20px;
+    backdrop-filter: blur(8px);
+    transition: all 0.2s ease;
+  }
+  #reset-btn:active, #mode-btn:active { transform: scale(0.94); }
+  #mode-btn.active { background: rgba(79,209,197,0.18); border-color: var(--accent-dim); color: var(--accent); }
+
+  #gesture-hint {
+    position: fixed;
+    bottom: 22px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    gap: 16px;
+    padding: 10px 18px;
+    background: rgba(18,18,26,0.85);
+    border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 24px;
+    backdrop-filter: blur(10px);
+    font-size: 10.5px;
+    color: var(--text-dim);
+    z-index: 20;
+    transition: opacity 0.4s ease;
+    max-width: 92vw;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  #gesture-hint span b { color: var(--text); font-weight: 600; }
+  #gesture-hint.hidden { opacity: 0; pointer-events: none; }
+
+  #new-photo-btn {
+    position: fixed;
+    bottom: 22px;
+    right: 20px;
+    width: 46px;
+    height: 46px;
+    border-radius: 50%;
+    background: var(--accent);
+    color: var(--ink);
+    border: none;
+    font-size: 20px;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 20;
+    box-shadow: 0 8px 24px rgba(79,209,197,0.35);
+    transition: transform 0.15s ease;
+  }
+  #new-photo-btn:active { transform: scale(0.9); }
+  #new-photo-btn.show { display: flex; }
+
+  #cam-preview {
+    position: fixed;
+    bottom: 18px;
+    left: 18px;
+    width: 96px;
+    height: 128px;
+    border-radius: 12px;
+    overflow: hidden;
+    border: 1px solid rgba(255,255,255,0.15);
+    background: #000;
+    z-index: 20;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+    display: none;
+    transition: opacity 0.3s ease;
+  }
+  #cam-preview.show { display: block; }
+  #cam-preview video, #cam-preview canvas {
+    position: absolute; top: 0; left: 0;
+    width: 100%; height: 100%;
+    object-fit: cover;
+    transform: scaleX(-1);
+  }
+  #hand-status {
+    position: fixed;
+    bottom: 154px;
+    left: 18px;
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 5px 10px;
+    border-radius: 14px;
+    background: rgba(18,18,26,0.85);
+    border: 1px solid rgba(255,255,255,0.1);
+    color: var(--text-dim);
+    z-index: 20;
+    display: none;
+  }
+  #hand-status.show { display: block; }
+  #hand-status.active { color: var(--accent); border-color: var(--accent-dim); }
+  #hand-status.warn { color: var(--warn); border-color: rgba(240,160,90,0.35); }
+</style>
+</head>
+<body>
+
+<div id="ambient"></div>
+
+<div id="hud">
+  <div>
+    <div class="eyebrow">Gesture Viewer</div>
+    <div class="title" id="mode-label">move · pinch · twist</div>
+  </div>
+  <div id="hud-right">
+    <button id="mode-btn">✋ Air mode</button>
+    <button id="reset-btn">Reset</button>
+  </div>
+</div>
+
+<div id="stage">
+  <div id="canvas-wrap">
+    <div id="upload-prompt">
+      <div class="icon">◈</div>
+      <div class="label">Tap to load a photo</div>
+      <div class="sub">Then move it with touch or your hand</div>
+    </div>
+    <img id="photo" alt="Your photo" />
+  </div>
+</div>
+
+<input type="file" id="file-input" accept="image/*">
+
+<div id="gesture-hint">
+  <span><b>Drag</b> pan · <b>Pinch</b> zoom · <b>Twist</b> rotate</span>
+  <span><b>Double-tap</b> reset</span>
+</div>
+
+<div id="hand-status">show your hand</div>
+<div id="cam-preview">
+  <video id="video" playsinline autoplay muted></video>
+  <canvas id="overlay"></canvas>
+</div>
+
+<button id="new-photo-btn">↺</button>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+
+<script>
+(function() {
+  const wrap = document.getElementById('canvas-wrap');
+  const photo = document.getElementById('photo');
+  const uploadPrompt = document.getElementById('upload-prompt');
+  const fileInput = document.getElementById('file-input');
+  const resetBtn = document.getElementById('reset-btn');
+  const modeBtn = document.getElementById('mode-btn');
+  const modeLabel = document.getElementById('mode-label');
+  const newPhotoBtn = document.getElementById('new-photo-btn');
+  const hint = document.getElementById('gesture-hint');
+  const stage = document.getElementById('stage');
+  const ambient = document.getElementById('ambient');
+  const camPreview = document.getElementById('cam-preview');
+  const handStatusEl = document.getElementById('hand-status');
+  const videoEl = document.getElementById('video');
+  const overlay = document.getElementById('overlay');
+  const octx = overlay.getContext('2d');
+
+  let photoLoaded = false;
+  let airMode = false;
+
+  // Live (target) transform state + rendered (smoothed) state + velocity for momentum
+  let state = { x: 0, y: 0, scale: 1, rotate: 0, tiltX: 0, tiltY: 0 };
+  let smooth = { x: 0, y: 0, scale: 1, rotate: 0, tiltX: 0, tiltY: 0 };
+  let velocity = { x: 0, y: 0 };
+  const MIN_SCALE = 0.3, MAX_SCALE = 5;
+  const SMOOTH = 0.22;
+  let dragging = false;
+  let lastDragPoint = null;
+  let lastDragTime = 0;
+
+  function dynamicShadow() {
+    const depth = 30 + (smooth.scale - 1) * 12;
+    const shiftX = smooth.tiltY * 0.9;
+    const shiftY = -smooth.tiltX * 0.9 + depth * 0.5;
+    const blur = 60 + Math.abs(smooth.tiltX) + Math.abs(smooth.tiltY);
+    photo.style.boxShadow =
+      `${shiftX}px ${shiftY}px ${blur}px rgba(0,0,0,0.55), 0 0 0 1px rgba(79,209,197,0.15)`;
+  }
+
+  function applyTransform() {
+    photo.style.transform =
+      `translate(${smooth.x}px, ${smooth.y}px) ` +
+      `rotateX(${smooth.tiltX}deg) rotateY(${smooth.tiltY}deg) ` +
+      `rotate(${smooth.rotate}deg) scale(${smooth.scale})`;
+    dynamicShadow();
+
+    // ambient glow follows the photo's position subtly
+    const gx = 50 + (smooth.x / window.innerWidth) * 60;
+    const gy = 30 + (smooth.y / window.innerHeight) * 60;
+    ambient.style.setProperty('--gx', gx + '%');
+    ambient.style.setProperty('--gy', gy + '%');
+  }
+
+  function resetTransform() {
+    state = { x: 0, y: 0, scale: 1, rotate: 0, tiltX: 0, tiltY: 0 };
+    velocity = { x: 0, y: 0 };
+  }
+
+  // Animation loop: spring-smooths toward target state, applies momentum drift when not touching
+  function tick() {
+    if (!dragging) {
+      // momentum drift, with friction
+      if (Math.abs(velocity.x) > 0.02 || Math.abs(velocity.y) > 0.02) {
+        state.x += velocity.x;
+        state.y += velocity.y;
+        velocity.x *= 0.93;
+        velocity.y *= 0.93;
+      }
+      // ease tilt back to neutral when not actively dragging
+      state.tiltX *= 0.9;
+      state.tiltY *= 0.9;
+    }
+
+    smooth.x += (state.x - smooth.x) * SMOOTH;
+    smooth.y += (state.y - smooth.y) * SMOOTH;
+    smooth.scale += (state.scale - smooth.scale) * SMOOTH;
+    smooth.rotate += (state.rotate - smooth.rotate) * SMOOTH;
+    smooth.tiltX += (state.tiltX - smooth.tiltX) * 0.18;
+    smooth.tiltY += (state.tiltY - smooth.tiltY) * 0.18;
+
+    if (photoLoaded) applyTransform();
+    requestAnimationFrame(tick);
+  }
+  tick();
+
+  uploadPrompt.addEventListener('click', () => fileInput.click());
+  newPhotoBtn.addEventListener('click', () => fileInput.click());
+
+  fileInput.addEventListener('change', (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      photo.src = ev.target.result;
+      photo.style.display = 'block';
+      photo.style.opacity = '0';
+      photo.style.transform += ' scale(0.9)';
+      uploadPrompt.style.display = 'none';
+      newPhotoBtn.classList.add('show');
+      resetTransform();
+      photoLoaded = true;
+      requestAnimationFrame(() => {
+        photo.style.transition = 'opacity 0.5s ease';
+        photo.style.opacity = '1';
+        setTimeout(() => photo.style.transition = '', 500);
+      });
+      setTimeout(() => hint.classList.add('hidden'), 4500);
+    };
+    reader.readAsDataURL(file);
+  });
+
+  resetBtn.addEventListener('click', () => {
+    resetTransform();
+  });
+
+  // Double-tap to reset
+  let lastTap = 0;
+  stage.addEventListener('touchend', () => {
+    const now = Date.now();
+    if (now - lastTap < 300) resetTransform();
+    lastTap = now;
+  });
+
+  // --- Touch / mouse gestures ---
+  let pointers = new Map();
+  let gestureStart = null;
+
+  function getDist(p1, p2) { return Math.hypot(p2.x - p1.x, p2.y - p1.y); }
+  function getAngle(p1, p2) { return Math.atan2(p2.y - p1.y, p2.x - p1.x) * 180 / Math.PI; }
+
+  function pointerDown(id, x, y) {
+    if (airMode) return;
+    pointers.set(id, { x, y });
+    hint.classList.add('hidden');
+    dragging = true;
+    velocity = { x: 0, y: 0 };
+    const pts = Array.from(pointers.values());
+
+    if (pts.length === 1) {
+      gestureStart = { mode: 'pan', startX: x, startY: y, origX: state.x, origY: state.y };
+      lastDragPoint = { x, y };
+      lastDragTime = performance.now();
+    } else if (pts.length === 2) {
+      const [a, b] = pts;
+      gestureStart = { mode: 'transform', dist: getDist(a, b), angle: getAngle(a, b),
+        origScale: state.scale, origRotate: state.rotate };
+    }
+  }
+
+  function pointerMove(id, x, y) {
+    if (airMode || !pointers.has(id)) return;
+    pointers.set(id, { x, y });
+    const pts = Array.from(pointers.values());
+
+    if (pts.length === 1 && gestureStart && gestureStart.mode === 'pan') {
+      const dx = x - gestureStart.startX;
+      const dy = y - gestureStart.startY;
+      state.x = gestureStart.origX + dx;
+      state.y = gestureStart.origY + dy;
+
+      const w = window.innerWidth, h = window.innerHeight;
+      state.tiltY = ((x - w / 2) / (w / 2)) * 18;
+      state.tiltX = -((y - h / 2) / (h / 2)) * 18;
+
+      const now = performance.now();
+      const dt = Math.max(now - lastDragTime, 1);
+      velocity.x = (x - lastDragPoint.x) / dt * 16;
+      velocity.y = (y - lastDragPoint.y) / dt * 16;
+      lastDragPoint = { x, y };
+      lastDragTime = now;
+
+    } else if (pts.length === 2 && gestureStart && gestureStart.mode === 'transform') {
+      const [a, b] = pts;
+      const scaleDelta = getDist(a, b) / gestureStart.dist;
+      state.scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, gestureStart.origScale * scaleDelta));
+      state.rotate = gestureStart.origRotate + (getAngle(a, b) - gestureStart.angle);
+    }
+  }
+
+  function pointerUp(id) {
+    pointers.delete(id);
+    const pts = Array.from(pointers.values());
+    if (pts.length === 1) {
+      gestureStart = { mode: 'pan', startX: pts[0].x, startY: pts[0].y, origX: state.x, origY: state.y };
+      lastDragPoint = { x: pts[0].x, y: pts[0].y };
+      lastDragTime = performance.now();
+    } else if (pts.length === 0) {
+      gestureStart = null;
+      dragging = false;
+    }
+  }
+
+  stage.addEventListener('touchstart', (e) => {
+    if (photo.style.display !== 'block') return;
+    e.preventDefault();
+    for (const t of e.changedTouches) pointerDown(t.identifier, t.clientX, t.clientY);
+  }, { passive: false });
+
+  stage.addEventListener('touchmove', (e) => {
+    if (photo.style.display !== 'block') return;
+    e.preventDefault();
+    for (const t of e.changedTouches) pointerMove(t.identifier, t.clientX, t.clientY);
+  }, { passive: false });
+
+  stage.addEventListener('touchend', (e) => {
+    for (const t of e.changedTouches) pointerUp(t.identifier);
+  });
+  stage.addEventListener('touchcancel', (e) => {
+    for (const t of e.changedTouches) pointerUp(t.identifier);
+  });
+
+  let mouseDown = false;
+  stage.addEventListener('mousedown', (e) => {
+    if (photo.style.display !== 'block' || airMode) return;
+    mouseDown = true;
+    pointerDown('mouse', e.clientX, e.clientY);
+  });
+  window.addEventListener('mousemove', (e) => {
+    if (!mouseDown) return;
+    pointerMove('mouse', e.clientX, e.clientY);
+  });
+  window.addEventListener('mouseup', () => {
+    if (!mouseDown) return;
+    mouseDown = false;
+    pointerUp('mouse');
+  });
+  stage.addEventListener('wheel', (e) => {
+    if (photo.style.display !== 'block') return;
+    e.preventDefault();
+    const delta = e.deltaY > 0 ? 0.92 : 1.08;
+    state.scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, state.scale * delta));
+  }, { passive: false });
+
+  // --- Air (camera hand) mode: works with one OR two hands ---
+  let handsInstance = null;
+  let cameraInstance = null;
+  let oneHandBaseline = null;
+  let twoHandBaseline = null;
+
+  function initHands() {
+    if (handsInstance) return;
+    if (typeof Hands === 'undefined') {
+      handStatusEl.textContent = 'gesture unavailable';
+      handStatusEl.classList.add('warn');
+      return;
+    }
+    handsInstance = new Hands({ locateFile: (f) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}` });
+    handsInstance.setOptions({ maxNumHands: 2, modelComplexity: 1, minDetectionConfidence: 0.6, minTrackingConfidence: 0.5 });
+
+    handsInstance.onResults((results) => {
+      overlay.width = videoEl.videoWidth || 320;
+      overlay.height = videoEl.videoHeight || 240;
+      octx.clearRect(0, 0, overlay.width, overlay.height);
+
+      const landmarks = results.multiHandLandmarks || [];
+
+      if (landmarks.length === 0) {
+        handStatusEl.textContent = 'show your hand';
+        handStatusEl.classList.remove('active');
+        oneHandBaseline = null;
+        twoHandBaseline = null;
+        return;
+      }
+
+      landmarks.forEach(lm => {
+        octx.fillStyle = '#4fd1c5';
+        [0,4,8,9,12,16,20].forEach(i => {
+          octx.beginPath();
+          octx.arc(lm[i].x * overlay.width, lm[i].y * overlay.height, 3, 0, 7);
+          octx.fill();
+        });
+      });
+
+      if (!photoLoaded) return;
+
+      if (landmarks.length === 2) {
+        // TWO-HAND MODE: distance between hands = zoom, midpoint = pan, angle = rotate
+        handStatusEl.textContent = '● two hands tracked';
+        handStatusEl.classList.add('active');
+        oneHandBaseline = null;
+
+        const h1 = landmarks[0][9], h2 = landmarks[1][9];
+        const dist = Math.hypot(h2.x - h1.x, h2.y - h1.y);
+        const mid = { x: (h1.x + h2.x) / 2, y: (h1.y + h2.y) / 2 };
+        const angle = Math.atan2(h2.y - h1.y, h2.x - h1.x) * 180 / Math.PI;
+
+        if (!twoHandBaseline) {
+          twoHandBaseline = { dist, mid, angle, scale: state.scale };
+        }
+        const w = window.innerWidth, h = window.innerHeight;
+        state.x = -(mid.x - twoHandBaseline.mid.x) * w * 1.4;
+        state.y = (mid.y - twoHandBaseline.mid.y) * h * 1.4;
+        state.scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, twoHandBaseline.scale * (dist / twoHandBaseline.dist)));
+        state.rotate = angle - twoHandBaseline.angle;
+
+      } else {
+        // ONE-HAND MODE: pinch = zoom, palm = pan, wrist tilt = rotate
+        handStatusEl.textContent = '● hand tracked';
+        handStatusEl.classList.add('active');
+        twoHandBaseline = null;
+
+        const lm = landmarks[0];
+        const idx = [0, 5, 9, 13, 17];
+        let cx = 0, cy = 0;
+        idx.forEach(i => { cx += lm[i].x; cy += lm[i].y; });
+        cx /= idx.length; cy /= idx.length;
+
+        const pinchDist = Math.hypot(lm[4].x - lm[8].x, lm[4].y - lm[8].y);
+        const angle = Math.atan2(lm[9].y - lm[0].y, lm[9].x - lm[0].x) * 180 / Math.PI + 90;
+
+        if (!oneHandBaseline) {
+          oneHandBaseline = { cx, cy, pinchDist, angle, scale: state.scale };
+        }
+        const w = window.innerWidth, h = window.innerHeight;
+        state.x = -(cx - oneHandBaseline.cx) * w * 1.6;
+        state.y = (cy - oneHandBaseline.cy) * h * 1.6;
+        state.scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, oneHandBaseline.scale * (pinchDist / (oneHandBaseline.pinchDist || pinchDist))));
+        state.rotate = angle - oneHandBaseline.angle;
+      }
+    });
+
+    cameraInstance = new Camera(videoEl, {
+      onFrame: async () => { await handsInstance.send({ image: videoEl }); },
+      width: 320, height: 240, facingMode: 'user'
+    });
+  }
+
+  modeBtn.addEventListener('click', () => {
+    airMode = !airMode;
+    modeBtn.classList.toggle('active', airMode);
+    camPreview.classList.toggle('show', airMode);
+    handStatusEl.classList.toggle('show', airMode);
+    modeLabel.textContent = airMode ? 'wave to move · pinch to zoom' : 'move · pinch · twist';
+    oneHandBaseline = null;
+    twoHandBaseline = null;
+
+    if (airMode) {
+      initHands();
+      if (cameraInstance) {
+        cameraInstance.start().catch(() => {
+          handStatusEl.textContent = 'camera blocked';
+          handStatusEl.classList.add('warn');
+        });
+      }
+    } else if (cameraInstance) {
+      cameraInstance.stop();
+    }
+  });
+
+})();
+</script>
+
+</body>
+</html>
